@@ -171,7 +171,7 @@ function M.resolve(candidates, env)
       if kind == "file" then
         add({ kind = "file", title = c.text, icon = "document", detail = "Open in " .. env.editor_name,
               copy = path, action = { type = "file", path = path, lnum = c.lnum, col = c.col } }, c)
-      elseif kind == "dir" and not c.lnum then
+      elseif kind == "dir" and not c.lnum and path ~= env.cwd then  -- the prompt prints the pane's own directory
         add({ kind = "dir", title = c.text, icon = "folder", detail = "Open in new pane",
               copy = path, action = { type = "dir", path = path } }, c)
       end

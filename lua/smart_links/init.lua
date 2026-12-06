@@ -276,6 +276,8 @@ function M.setup(opts)
 end
 
 -- Exposed for tests.
+M._items = function(ctx) return items_for(ctx, pane_text(ctx)) end
+M._perform = perform
 M._url_to_path = url_to_path
 M._last_lines = last_lines
 
