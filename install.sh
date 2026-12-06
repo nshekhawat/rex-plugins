@@ -45,7 +45,7 @@ if ! grep -qF -e "$begin" "$init"; then
 $begin
 -- Installed from $repo. Options are described in its README.
 require("smart_links").setup{
-  editor = "${SMART_LINKS_EDITOR:-vscode}",
+  editor = "${SMART_LINKS_EDITOR:-auto}",
   key = "${SMART_LINKS_KEY:-cmd+shift+o}",
 }
 $end

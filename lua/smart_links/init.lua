@@ -8,15 +8,19 @@
 --   smart_links_clipboard  open whatever is on the clipboard
 --
 -- This file is the only one that talks to Rex. detect.lua finds candidates in
--- text and resolve.lua turns them into picker items.
+-- text, resolve.lua turns them into picker items, and config.lua holds the
+-- options. The README describes every option.
 
 local detect = require("smart_links.detect")
 local resolve = require("smart_links.resolve")
+local options = require("smart_links.config")
 
 local M = {}
 
 local TERMINAL = "com.superlogical.terminal"
 local SHELL = "com.superlogical.terminal.shell"
+
+local config = options.build()
 
 local function at(f)
   local where = f.path
@@ -24,24 +28,31 @@ local function at(f)
   return where
 end
 
+local function goto_flag(command)
+  return function(f) return { command, "--goto", at(f) } end
+end
+
+local function in_pane(command)
+  return function(f) return { command, "+" .. (f.lnum or 1), f.path } end
+end
+
 -- `pane = true` editors run inside a new Rex pane; the others are apps.
+-- `command` is what "auto" looks for to tell whether the editor is installed.
 M.editors = {
-  vscode = { name = "VS Code", argv = function(f) return { "code", "--goto", at(f) } end },
-  cursor = { name = "Cursor", argv = function(f) return { "cursor", "--goto", at(f) } end },
-  zed    = { name = "Zed", argv = function(f) return { "zed", at(f) } end },
-  nvim   = { name = "Neovim", pane = true,
-             argv = function(f) return { "nvim", "+" .. (f.lnum or 1), f.path } end },
+  vscode   = { name = "VS Code", command = "code", argv = goto_flag("code") },
+  insiders = { name = "VS Code Insiders", command = "code-insiders", argv = goto_flag("code-insiders") },
+  cursor   = { name = "Cursor", command = "cursor", argv = goto_flag("cursor") },
+  windsurf = { name = "Windsurf", command = "windsurf", argv = goto_flag("windsurf") },
+  zed      = { name = "Zed", command = "zed", argv = function(f) return { "zed", at(f) } end },
+  sublime  = { name = "Sublime Text", command = "subl", argv = function(f) return { "subl", at(f) } end },
+  nvim     = { name = "Neovim", command = "nvim", pane = true, argv = in_pane("nvim") },
+  vim      = { name = "Vim", command = "vim", pane = true, argv = in_pane("vim") },
+  helix    = { name = "Helix", command = "hx", pane = true, argv = function(f) return { "hx", at(f) } end },
+  system   = { name = "default app", command = "open", argv = function(f) return { "open", f.path } end },
 }
 
-local config = {
-  editor = "vscode",        -- a name from M.editors, or { name =, argv = function(file) }, optionally pane = true
-  key = nil,                -- shortcut for the picker, such as "cmd+shift+o"
-  copy_key = nil,           -- shortcut for the copy picker
-  lines = 300,              -- how many lines from the bottom of the pane to scan
-  split = "right",          -- where new panes open: "right" or "down"
-  disable = {},             -- kinds to leave out: url, port, file, dir, issue, commit, container, pod
-  rules = {},               -- extra patterns; see the README
-}
+-- The order "auto" tries editors in.
+local AUTO = { "vscode", "cursor", "zed", "windsurf", "sublime", "insiders", "nvim", "helix", "vim", "system" }
 
 local HOME = os.getenv("HOME") or ""
 
@@ -49,7 +60,8 @@ local HOME = os.getenv("HOME") or ""
 -- commands are found by looking in the usual places as well.
 local SEARCH = {}
 for dir in (os.getenv("PATH") or ""):gmatch("[^:]+") do SEARCH[#SEARCH + 1] = dir end
-for _, dir in ipairs({ "/opt/homebrew/bin", "/usr/local/bin", HOME .. "/.docker/bin", "/usr/bin", "/bin" }) do
+for _, dir in ipairs({ "/opt/homebrew/bin", "/usr/local/bin", HOME .. "/.local/bin", HOME .. "/.docker/bin",
+                       "/usr/bin", "/bin" }) do
   SEARCH[#SEARCH + 1] = dir
 end
 
@@ -86,10 +98,28 @@ local function kind_of(path)
   return nil
 end
 
-local function editor()
-  local e = type(config.editor) == "table" and config.editor or M.editors[config.editor]
-  if not e then error("smart_links: unknown editor " .. tostring(config.editor), 0) end
+local function named_editor(name)
+  if type(name) == "table" then return name end
+  local e = config.editors[name] or M.editors[name]
+  if not e then error("Smart Links: no editor called \"" .. tostring(name) .. "\"", 0) end
   return e
+end
+
+local auto_editor
+local function editor_for(path)
+  local ext = path and path:match("%.([%w_]+)$")
+  local by_ext = ext and (config.open_with[ext] or config.open_with[ext:lower()])
+  if by_ext then return named_editor(by_ext) end
+  if config.editor ~= "auto" then return named_editor(config.editor) end
+  if not auto_editor then
+    for _, name in ipairs(AUTO) do
+      if find_command(M.editors[name].command) then
+        auto_editor = M.editors[name]
+        break
+      end
+    end
+  end
+  return auto_editor or M.editors.system
 end
 
 local function url_to_path(pwd)
@@ -131,7 +161,8 @@ local function env_for(ctx, cwd)
   -- this Mac's files, git and docker say nothing about what the pane printed.
   local remote = ctx.server ~= nil
   return {
-    cwd = cwd, home = HOME, rules = config.rules, editor_name = editor().name, remote = remote,
+    cwd = cwd, home = HOME, rules = config.rules, commands = config.commands, remote = remote,
+    editor_name = function(path) return editor_for(path).name end,
     kind_of = remote and function() return nil end or kind_of,
     exec = remote and function() return nil end or exec,
     has = function(name) return not remote and find_command(name) ~= nil end,
@@ -146,53 +177,76 @@ local function items_for(ctx, text)
   if env.remote then off.port = true end
   local items = {}
   for _, item in ipairs(resolve.resolve(detect.scan(text, config.rules), env)) do
-    if not off[item.kind] then items[#items + 1] = item end
+    if not off[item.kind] then
+      if config.newest_first then items[#items + 1] = item else table.insert(items, 1, item) end
+    end
   end
-  return items
+  return items, cwd
 end
 
-local function split(ctx, opts)
-  local options = { cwd = opts.cwd }
-  if opts.argv then options.command = opts.argv end
-  if opts.keep_open then options.exit = { on_completion = false } end
+--- Opens a new pane beside the one the action ran in.
+-- opts: argv (a command; a shell without it), cwd, label, keep_open.
+function M.open_pane(ctx, opts)
+  local pane_options = { cwd = opts.cwd }
+  if opts.argv then pane_options.command = opts.argv end
+  if opts.keep_open then pane_options.exit = { on_completion = false } end
+  local before = config.split == "left" or config.split == "up"
   local _, err = rex.session.new_split{
     session_id = ctx.session_id,
     anchor_id = ctx.block_id,
-    direction = config.split == "down" and "vertical" or "horizontal",
-    side = "after",
+    direction = (config.split == "down" or config.split == "up") and "vertical" or "horizontal",
+    side = before and "before" or "after",
+    -- Rex's ratio is the share of the first part; config.ratio is the new pane's.
+    ratio = before and config.ratio or (1 - config.ratio),
     focus = true,
-    layout = rex.layout.block{ flavor = SHELL, options = options, label = opts.label },
+    layout = rex.layout.block{ flavor = SHELL, options = pane_options, label = opts.label },
   }
   if err ~= nil then error("Smart Links couldn't open a pane: " .. tostring(err), 0) end
 end
 
-local function open_url(url)
-  if not pcall(rex.client.queue, "client.url.open", { url = url }) then
+--- Opens a URL in the configured browser.
+function M.open_url(url)
+  if config.browser then
+    local r = exec({ "open", "-a", config.browser, url }, { timeout = 10 })
+    if not r or not r.ok then error("Smart Links couldn't open " .. config.browser .. ": " .. (r and r.stderr or ""), 0) end
+  elseif not pcall(rex.client.queue, "client.url.open", { url = url }) then
     exec({ "open", url }, { timeout = 10 })
   end
 end
 
-local function perform(ctx, item, cwd)
+--- Opens a file in the configured editor. file: path, and optionally lnum and col.
+function M.open_file(ctx, file, cwd)
+  local e = editor_for(file.path)
+  local argv = e.argv(file)
+  if e.pane then
+    M.open_pane(ctx, { argv = argv, cwd = cwd, label = file.path:match("[^/]+$") })
+    return
+  end
+  local r = exec(argv, { timeout = 15 })
+  if not r then error("Smart Links: `" .. argv[1] .. "` isn't installed or isn't on PATH", 0) end
+  if not r.ok then error("Smart Links: " .. argv[1] .. " failed: " .. (r.stderr or ""), 0) end
+end
+
+local function default_action(ctx, item, cwd)
   local a = item.action
   if a.type == "url" then
-    open_url(a.url)
+    M.open_url(a.url)
   elseif a.type == "file" then
-    local e = editor()
-    local argv = e.argv(a)
-    if e.pane then
-      split(ctx, { argv = argv, cwd = cwd, label = item.title })
-    else
-      local r = exec(argv, { timeout = 15 })
-      if not r then error("Smart Links: `" .. argv[1] .. "` isn't installed or isn't on PATH", 0) end
-      if not r.ok then error("Smart Links: " .. argv[1] .. " failed: " .. (r.stderr or ""), 0) end
-    end
+    M.open_file(ctx, a, cwd)
   elseif a.type == "dir" then
-    split(ctx, { cwd = a.path, label = item.title })
+    M.open_pane(ctx, { cwd = a.path, label = item.title })
   elseif a.type == "run" then
-    split(ctx, { argv = a.argv, cwd = a.cwd or cwd, keep_open = a.keep_open, label = a.label })
+    M.open_pane(ctx, { argv = a.argv, cwd = a.cwd or cwd, keep_open = a.keep_open, label = a.label })
   elseif a.type == "fn" then
     a.fn(a.match, a.captures, ctx)
   end
+end
+
+local function perform(ctx, item, cwd)
+  local handler = config.handlers[item.kind]
+  if not handler then return default_action(ctx, item, cwd) end
+  -- A handler can still fall back to the built-in behavior by calling default().
+  handler(item, ctx, function() default_action(ctx, item, cwd) end)
 end
 
 local function copy(text)
@@ -200,7 +254,7 @@ local function copy(text)
   if not r or not r.ok then error("Smart Links couldn't write to the clipboard", 0) end
 end
 
-local function choose(ctx, items, title)
+local function choose(items, title)
   local rows = {}
   for i, item in ipairs(items) do
     rows[i] = { id = tostring(i), title = item.title, subtitle = item.subtitle, icon = item.icon,
@@ -211,40 +265,32 @@ local function choose(ctx, items, title)
 end
 
 local function run_picker(ctx, mode)
-  local items = items_for(ctx, pane_text(ctx))
+  local items, cwd = items_for(ctx, pane_text(ctx))
   if #items == 0 then error("Smart Links: nothing to open in this pane", 0) end
   if mode == "copy" then
     for _, item in ipairs(items) do item.detail = "Copy" end
   end
-  local item = choose(ctx, items, mode == "copy" and "Copy from pane" or "Open from pane")
+  local item = choose(items, mode == "copy" and "Copy from pane" or "Open from pane")
   if not item then return end
-  if mode == "copy" then copy(item.copy) else perform(ctx, item, pane_cwd(ctx)) end
+  if mode == "copy" then copy(item.copy) else perform(ctx, item, cwd) end
 end
 
 local function run_clipboard(ctx)
   local pasted = exec({ "pbpaste" }, { timeout = 5 })
   local text = pasted and pasted.stdout or ""
   if text:match("^%s*$") then error("Smart Links: the clipboard is empty", 0) end
-  local items = items_for(ctx, text)
+  local items, cwd = items_for(ctx, text)
   if #items == 0 then error("Smart Links: nothing on the clipboard to open", 0) end
-  local item = #items == 1 and items[1] or choose(ctx, items, "Open from clipboard")
-  if item then perform(ctx, item, pane_cwd(ctx)) end
+  local item = #items == 1 and items[1] or choose(items, "Open from clipboard")
+  if item then perform(ctx, item, cwd) end
 end
 
---- Call once from ~/.config/rex/init.lua.
+--- Call once from ~/.config/rex/init.lua. Every option is optional.
 function M.setup(opts)
-  for key, value in pairs(opts or {}) do
-    if config[key] == nil and key ~= "key" and key ~= "copy_key" then
-      error("smart_links: unknown option " .. tostring(key), 0)
-    end
-    config[key] = value
-  end
-  editor()
-  for index, rule in ipairs(config.rules) do
-    if type(rule.pattern) ~= "string" or not (rule.url or rule.run) then
-      error("smart_links: rule " .. index .. " needs a pattern and a url or run", 0)
-    end
-  end
+  config = options.build(opts)
+  auto_editor = nil
+  if config.editor ~= "auto" then named_editor(config.editor) end
+  for _, name in pairs(config.open_with) do named_editor(name) end
 
   rex.action{
     name = "smart_links",
@@ -271,14 +317,14 @@ function M.setup(opts)
     run = run_clipboard,
   }
 
-  if config.key then rex.bind(config.key, "smart_links") end
-  if config.copy_key then rex.bind(config.copy_key, "smart_links_copy") end
+  if config.keys.open then rex.bind(config.keys.open, "smart_links") end
+  if config.keys.copy then rex.bind(config.keys.copy, "smart_links_copy") end
+  if config.keys.clipboard then rex.bind(config.keys.clipboard, "smart_links_clipboard") end
 end
 
 -- Exposed for tests.
 M._items = function(ctx) return items_for(ctx, pane_text(ctx)) end
 M._perform = perform
-M._url_to_path = url_to_path
-M._last_lines = last_lines
+M._editor_for = editor_for
 
 return M

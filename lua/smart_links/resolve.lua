@@ -6,8 +6,11 @@
 --   env.kind_of(path)        "file", "dir", or nil when the path doesn't exist
 --   env.exec(argv, opts)     runs a command; returns { ok, stdout } or nil
 --   env.has(name)            whether a command is installed
---   env.editor_name          shown in the picker, such as "VS Code"
+--   env.editor_name(path)    shown in the picker, such as "VS Code"
+--   env.commands             pane commands for commit, container and pod
 --   env.rules                the user's custom rules
+
+local config = require("smart_links.config")
 
 local M = {}
 
@@ -158,22 +161,24 @@ function M.resolve(candidates, env)
     seen[key] = true
     item.subtitle = item.subtitle or squeeze(c.line)
     item.copy = item.copy or c.text
+    item.data = item.data or {}
+    item.data.text = c.text
     items[#items + 1] = item
   end
 
   for _, c in ipairs(candidates) do
     if c.kind == "url" or c.kind == "port" then
       add({ kind = c.kind, title = c.text, icon = c.kind == "url" and "globe" or "server",
-            detail = "Open in browser", action = { type = "url", url = c.url } }, c)
+            detail = "Open in browser", data = { url = c.url }, action = { type = "url", url = c.url } }, c)
 
     elseif c.kind == "file" or c.kind == "path" then
       local path, kind = locate(env, c.path)
       if kind == "file" then
-        add({ kind = "file", title = c.text, icon = "document", detail = "Open in " .. env.editor_name,
-              copy = path, action = { type = "file", path = path, lnum = c.lnum, col = c.col } }, c)
+        add({ kind = "file", title = c.text, icon = "document", detail = "Open in " .. env.editor_name(path),
+              copy = path, data = { path = path, lnum = c.lnum, col = c.col }, action = { type = "file", path = path, lnum = c.lnum, col = c.col } }, c)
       elseif kind == "dir" and not c.lnum and path ~= env.cwd then  -- the prompt prints the pane's own directory
         add({ kind = "dir", title = c.text, icon = "folder", detail = "Open in new pane",
-              copy = path, action = { type = "dir", path = path } }, c)
+              copy = path, data = { path = path }, action = { type = "dir", path = path } }, c)
       end
 
     elseif c.kind == "issue" or c.kind == "repo_issue" then
@@ -183,40 +188,42 @@ function M.resolve(candidates, env)
       if host and repo then
         local url = M.issue_url(host, repo, c.number)
         add({ kind = "issue", title = c.text, icon = "tag", subtitle = repo .. " on " .. host,
-              detail = "Open issue or PR", copy = url, action = { type = "url", url = url } }, c)
+              detail = "Open issue or PR", copy = url,
+              data = { url = url, host = host, repo = repo, number = c.number }, action = { type = "url", url = url } }, c)
       end
 
     elseif c.kind == "hex" then
       local commit, container = commit_of[c.hex], container_of[c.hex]
       if commit then
         add({ kind = "commit", title = c.hex, icon = "branch", subtitle = commit.subject, detail = "Show commit",
-              copy = commit.sha,
+              copy = commit.sha, data = { sha = commit.sha, subject = commit.subject },
               action = { type = "run", label = "git show " .. commit.sha:sub(1, 8), cwd = env.cwd,
-                         argv = { "git", "-c", "core.pager=less -+F -R", "show", "--stat", "--patch", commit.sha } } }, c)
+                         argv = config.fill(env.commands.commit, { sha = commit.sha }) } }, c)
       elseif container then
         add({ kind = "container", title = container.name ~= "" and container.name or c.hex, icon = "package",
               subtitle = container.image, detail = "Follow logs", copy = c.hex,
+              data = { id = c.hex, name = container.name, image = container.image },
               action = { type = "run", label = "logs " .. container.name, keep_open = true,
-                         argv = { "docker", "logs", "-f", "--tail", "200", c.hex } } }, c)
+                         argv = config.fill(env.commands.container, { id = c.hex, name = container.name }) } }, c)
       end
 
     elseif c.kind == "container" then
       add({ kind = "container", title = c.text, icon = "package", subtitle = c.detail, detail = "Follow logs",
-            copy = c.container,
+            copy = c.container, data = { id = c.container, name = c.text, image = c.detail },
             action = { type = "run", label = "logs " .. c.text, keep_open = true,
-                       argv = { "docker", "logs", "-f", "--tail", "200", c.container } } }, c)
+                       argv = config.fill(env.commands.container, { id = c.container, name = c.text }) } }, c)
 
     elseif c.kind == "pod" then
-      local argv = { "kubectl", "logs", "-f", "--tail=200", c.pod }
-      if c.namespace then argv[#argv + 1] = "-n"; argv[#argv + 1] = c.namespace end
+      local argv = config.fill(env.commands.pod, { pod = c.pod, namespace = c.namespace })
       add({ kind = "pod", title = c.text, icon = "server", detail = "Follow logs",
             subtitle = (c.namespace and (c.namespace .. " · ") or "") .. (c.detail or ""),
+            data = { pod = c.pod, namespace = c.namespace, status = c.detail },
             action = { type = "run", label = "logs " .. c.pod, keep_open = true, argv = argv } }, c)
 
     elseif c.kind == "custom" then
       local rule = env.rules[c.rule]
       local item = { kind = "custom", title = c.text, icon = rule.icon or "link",
-                     detail = rule.title or "Open" }
+                     detail = rule.title or "Open", data = { match = c.match, captures = c.captures } }
       if rule.url then
         item.action = { type = "url", url = expand(rule.url, c.captures, c.match) }
         item.copy = item.action.url

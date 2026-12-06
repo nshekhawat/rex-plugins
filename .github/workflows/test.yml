@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Run unit tests
+        run: make test
+      - name: Check the installer
+        run: |
+          sh -n install.sh
+          export REX_CONFIG_DIR="$RUNNER_TEMP/rex"
+          ./install.sh
+          ./install.sh
+          test "$(grep -c '>>> smart-links >>>' "$REX_CONFIG_DIR/init.lua")" = 1
+          test -L "$REX_CONFIG_DIR/smart_links"
+          ./install.sh uninstall
+          test ! -e "$REX_CONFIG_DIR/smart_links"
+          test ! -s "$REX_CONFIG_DIR/init.lua"

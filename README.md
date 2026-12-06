@@ -26,12 +26,13 @@ pane's repo or a container id, and `#123` needs a git remote to point at. So
 Needs Rex 1.0 or later on macOS.
 
 ```sh
-git clone <this repo> ~/git/rex-smart-links
-cd ~/git/rex-smart-links
+git clone https://github.com/nshekhawat/rex-smart-links ~/.local/share/rex-smart-links
+cd ~/.local/share/rex-smart-links
 make install
 ```
 
-`make install` runs the tests, links `lua/smart_links` into `~/.config/rex/`,
+`make install` runs the tests (they need `luajit` or any Lua 5.1; use
+`./install.sh` to skip them), links `lua/smart_links` into `~/.config/rex/`,
 adds a `require("smart_links").setup{...}` block to `~/.config/rex/init.lua`
 (a backup is saved as `init.lua.before-smart-links` first), and reloads the
 Rex config. `make uninstall` removes the link and the block.
@@ -41,6 +42,8 @@ To choose the editor and shortcut at install time:
 ```sh
 SMART_LINKS_EDITOR=nvim SMART_LINKS_KEY='ctrl+a>u' make install
 ```
+
+To update later, `git pull` in the clone and run `rex config reload`.
 
 ## Use
 
@@ -55,31 +58,159 @@ listed first, and typing filters the list.
 
 ## Configure
 
-Edit the block in `~/.config/rex/init.lua`, then run `rex config reload`.
+Everything is set in the `setup{...}` block in `~/.config/rex/init.lua`. Run
+`rex config reload` after a change. Every option is optional, and a mistake is
+reported with what to fix. These are the defaults:
 
 ```lua
 require("smart_links").setup{
-  editor   = "vscode",       -- "vscode", "cursor", "zed", or "nvim" (opens in a Rex pane)
-  key      = "cmd+shift+o",  -- shortcut for Open from Pane
-  copy_key = "cmd+shift+y",  -- shortcut for Copy from Pane (none by default)
-  lines    = 300,            -- how many lines from the bottom of the pane to scan
-  split    = "right",        -- where new panes open: "right" or "down"
-  disable  = { "dir" },      -- kinds to leave out: url, port, file, dir, issue, commit, container, pod
-  rules    = {},             -- your own patterns, below
+  editor       = "auto",   -- which editor opens files; see Editors
+  open_with    = {},       -- a different editor per file extension
+  browser      = nil,      -- app that opens links; nil is your default browser
+  keys         = {},       -- shortcuts; see Shortcuts
+  lines        = 300,      -- how many lines from the bottom of the pane to scan
+  split        = "right",  -- where new panes open: "right", "down", "left", or "up"
+  ratio        = 0.5,      -- share of the space a new pane takes, between 0 and 1
+  newest_first = true,     -- list the lowest line on screen first
+  disable      = {},       -- kinds to leave out
+  commands     = {},       -- what runs for commits, containers, and pods
+  handlers     = {},       -- replace what picking a kind does
+  rules        = {},       -- your own patterns
 }
 ```
 
-Another editor:
+The kinds are `url`, `port`, `file`, `dir`, `issue`, `commit`, `container`,
+`pod`, and `custom` (your own patterns).
+
+### Shortcuts
+
+```lua
+keys = {
+  open      = "cmd+shift+o",  -- Open from Pane
+  copy      = "cmd+shift+y",  -- Copy from Pane
+  clipboard = "ctrl+a>v",     -- Open Clipboard; a key sequence works too
+},
+```
+
+Leave one out and that action has no shortcut. `key = "..."` is short for
+`keys = { open = "..." }`. Keys are written the way
+[Rex shortcuts](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts) are.
+
+### Editors
+
+| `editor` | Opens files in |
+| --- | --- |
+| `"auto"` | The first one installed, tried in this order: VS Code, Cursor, Zed, Windsurf, Sublime Text, VS Code Insiders, Neovim, Helix, Vim, then the default app |
+| `"vscode"`, `"insiders"`, `"cursor"`, `"windsurf"` | VS Code, VS Code Insiders, Cursor, Windsurf |
+| `"zed"`, `"sublime"` | Zed, Sublime Text |
+| `"nvim"`, `"vim"`, `"helix"` | A new Rex pane running the editor |
+| `"system"` | Whatever macOS opens that file type with |
+
+App editors need their command-line tool installed (`code`, `cursor`, `zed`,
+`subl`, and so on).
+
+Use a different editor for some file types:
+
+```lua
+editor    = "nvim",
+open_with = { png = "system", pdf = "system", md = "zed" },
+```
+
+Add an editor that isn't built in:
 
 ```lua
 editor = {
-  name = "Sublime Text",
+  name = "IntelliJ IDEA",
   argv = function(file)  -- file.path, and file.lnum and file.col when known
-    return { "subl", file.path .. ":" .. (file.lnum or 1) }
+    return { "idea", "--line", tostring(file.lnum or 1), file.path }
   end,
   -- pane = true,        -- for a terminal editor: run it in a new Rex pane
+},
+```
+
+To use one by name in `open_with`, define it under `editors`:
+
+```lua
+editors   = { idea = { name = "IntelliJ IDEA", argv = function(file) return { "idea", file.path } end } },
+open_with = { kt = "idea", java = "idea" },
+```
+
+### Browser
+
+```lua
+browser = "Firefox",  -- any app name `open -a` accepts
+```
+
+### Commands
+
+Commits, containers and pods open in a new pane running a command. Replace
+any of them. `{placeholders}` are filled in for the item you picked.
+
+```lua
+commands = {
+  commit    = { "git", "show", "--stat", "{sha}" },                -- {sha}
+  container = { "lazydocker" },                                    -- {id}, {name}
+  pod       = { "stern", "{pod}", "-n", "{namespace}" },           -- {pod}, {namespace}
+},
+```
+
+When a placeholder has no value, its argument is dropped along with the flag
+in front of it, so `-n {namespace}` disappears for a pod listed without a
+namespace.
+
+### Handlers
+
+For full control over a kind, give it a function. It replaces the built-in
+behavior for that kind.
+
+```lua
+local links = require("smart_links")
+
+links.setup{
+  handlers = {
+    -- Open commits on the web instead of in a pane.
+    commit = function(item, ctx, default)
+      links.open_url("https://github.com/acme/widgets/commit/" .. item.data.sha)
+    end,
+
+    -- Open folders in Finder.
+    dir = function(item)
+      rex.exec({ "open", item.data.path })
+    end,
+
+    -- Keep the built-in behavior, but only for some items.
+    url = function(item, ctx, default)
+      if item.data.url:find("internal.example.com", 1, true) then
+        links.open_pane(ctx, { argv = { "curl", "-sS", item.data.url }, keep_open = true })
+      else
+        default()
+      end
+    end,
+  },
 }
 ```
+
+`item.data` holds what was found:
+
+| Kind | `item.data` |
+| --- | --- |
+| `url`, `port` | `url` |
+| `file` | `path`, `lnum`, `col` |
+| `dir` | `path` |
+| `issue` | `url`, `host`, `repo`, `number` |
+| `commit` | `sha`, `subject` |
+| `container` | `id`, `name`, `image` |
+| `pod` | `pod`, `namespace`, `status` |
+| `custom` | `match`, `captures` |
+
+Every item also has `item.data.text`, the text as printed. These helpers do
+what the built-in behavior does, with your settings applied:
+
+| Helper | Does |
+| --- | --- |
+| `links.open_url(url)` | Opens a URL in the configured browser |
+| `links.open_file(ctx, { path =, lnum =, col = })` | Opens a file in the configured editor |
+| `links.open_pane(ctx, { argv =, cwd =, label =, keep_open = })` | Opens a pane beside the current one; a shell when `argv` is left out |
 
 ### Your own patterns
 
@@ -97,13 +228,9 @@ rules = {
 
   { pattern = "job/(%w+)", title = "Tail job log",
     run = function(match, captures, ctx)
-      rex.session.new_split{
-        anchor_id = ctx.block_id, direction = "horizontal", side = "after", focus = true,
-        layout = rex.layout.block{
-          flavor = "com.superlogical.terminal.shell",
-          options = { command = { "tail", "-f", "/var/log/jobs/" .. captures[1] .. ".log" } },
-        },
-      }
+      require("smart_links").open_pane(ctx, {
+        argv = { "tail", "-f", "/var/log/jobs/" .. captures[1] .. ".log" },
+      })
     end },
 }
 ```
@@ -137,6 +264,7 @@ make live   # list what the picker would show for the pane you run it in
 | --- | --- |
 | `lua/smart_links/detect.lua` | Finds candidates in text. Pure Lua, no I/O. |
 | `lua/smart_links/resolve.lua` | Checks candidates against the filesystem, git and docker, and gives each an action. |
+| `lua/smart_links/config.lua` | The options, their defaults, and the checks on them. Pure Lua. |
 | `lua/smart_links/init.lua` | The Rex side: reads the pane, shows the picker, opens things. |
 | `test/run.lua` | Unit tests with a fake filesystem and fake git. |
 | `test/live.lua` | Runs the real pipeline against a pane of a running Rex. |

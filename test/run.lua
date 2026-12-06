@@ -5,6 +5,7 @@ package.path = "lua/?.lua;lua/?/init.lua;" .. package.path
 
 local detect = require("smart_links.detect")
 local resolve = require("smart_links.resolve")
+local config = require("smart_links.config")
 
 local passed, failed = 0, 0
 
@@ -129,7 +130,8 @@ local function fake_env(overrides)
   local files = { ["/repo/cmd/main.go"] = "file", ["/repo/internal/x.go"] = "file", ["/repo/docs"] = "dir",
                   ["/home/me/notes.md"] = "file" }
   local env = {
-    cwd = "/repo/cmd", home = "/home/me", editor_name = "VS Code", rules = {},
+    cwd = "/repo/cmd", home = "/home/me", rules = {}, commands = config.COMMANDS,
+    editor_name = function(path) return path:match("%.md$") and "Zed" or "VS Code" end,
     kind_of = function(p) return files[p] end,
     has = function() return true end,
     exec = function(argv, opts)
@@ -206,6 +208,49 @@ item = resolved("PROJ-123", nil, rules)[1]
 check("custom rule url", { item.action.url, item.detail }, { "https://jira.example/browse/PROJ-123", "Open in Jira" })
 
 check("same thing listed once", #resolved("main.go:1: a\n./main.go:1: b\nmain.go:1: c"), 2)
+
+check("editor name follows the file", resolved("see ~/notes.md")[1].detail, "Open in Zed")
+check("item data for handlers", resolved("main.go:12:3: oops")[1].data,
+  { path = "/repo/cmd/main.go", lnum = 12, col = 3, text = "main.go:12:3" })
+check("pod without a namespace has no -n", table.concat(
+  resolved("NAME    READY   STATUS\napi-1   1/1     Running")[1].action.argv, " "), "kubectl logs -f --tail=200 api-1")
+check("custom pod command", table.concat(resolved("NAME    READY   STATUS\napi-1   1/1     Running",
+  fake_env({ commands = { pod = { "k9s", "--command", "pod/{pod}" }, commit = config.COMMANDS.commit,
+                          container = config.COMMANDS.container } }))[1].action.argv, " "), "k9s --command pod/api-1")
+
+---------------------------------------------------------------------------
+-- config
+---------------------------------------------------------------------------
+
+local function build_error(opts)
+  local ok, err = pcall(config.build, opts)
+  return ok and "no error" or err
+end
+
+local cfg = config.build()
+check("defaults", { cfg.editor, cfg.split, cfg.lines, cfg.ratio, cfg.newest_first }, { "auto", "right", 300, 0.5, true })
+check("default commands", cfg.commands.container, config.COMMANDS.container)
+cfg = config.build{ key = "cmd+shift+o", copy_key = "cmd+shift+y", keys = { clipboard = "cmd+shift+v" } }
+check("key aliases", cfg.keys, { open = "cmd+shift+o", copy = "cmd+shift+y", clipboard = "cmd+shift+v" })
+cfg = config.build{ commands = { pod = { "stern", "{pod}" } }, browser = "Firefox", split = "down" }
+check("overrides", { cfg.commands.pod[1], cfg.commands.commit[1], cfg.browser, cfg.split }, { "stern", "git", "Firefox", "down" })
+check("defaults are not changed by a build", config.defaults.split, "right")
+
+check("unknown option", build_error{ edtor = "zed" }:match("unknown option \"edtor\"") ~= nil, true)
+check("bad split", build_error{ split = "sideways" }, 'smart_links: split must be "right", "down", "left", or "up"')
+check("bad ratio", build_error{ ratio = 1.5 }, "smart_links: ratio must be between 0 and 1")
+check("bad key name", build_error{ keys = { paste = "x" } }, "smart_links: keys.paste isn't a shortcut. Use open, copy, or clipboard")
+check("bad disable", build_error{ disable = { "links" } }:match('"links" isn\'t a kind') ~= nil, true)
+check("bad command", build_error{ commands = { pods = { "x" } } }:match("commands.pods isn't used") ~= nil, true)
+check("bad handler", build_error{ handlers = { url = "open" } }, "smart_links: handlers.url must be a function, not string")
+check("bad editor table", build_error{ editor = { name = "X" } }:match("editor needs name") ~= nil, true)
+check("rule without action", build_error{ rules = { { pattern = "x" } } }:match("rules%[1%] needs url") ~= nil, true)
+check("rule with broken pattern", build_error{ rules = { { pattern = "(", url = "u" } } },
+  "smart_links: rules[1].pattern isn't a valid Lua pattern")
+
+check("fill", config.fill({ "a", "{x}", "pre-{y}" }, { x = "1", y = "2" }), { "a", "1", "pre-2" })
+check("fill drops an empty flag pair", config.fill({ "logs", "-n", "{ns}", "{pod}" }, { pod = "p" }), { "logs", "p" })
+check("fill keeps --flag=value before a gap", config.fill({ "--tail=5", "{ns}", "{pod}" }, { pod = "p" }), { "--tail=5", "p" })
 
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
