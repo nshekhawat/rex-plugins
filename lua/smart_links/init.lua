@@ -175,13 +175,14 @@ local function items_for(ctx, text)
   local off = {}
   for _, kind in ipairs(config.disable) do off[kind] = true end
   if env.remote then off.port = true end
+  env.off = off
   local items = {}
   for _, item in ipairs(resolve.resolve(detect.scan(text, config.rules), env)) do
     if not off[item.kind] then
       if config.newest_first then items[#items + 1] = item else table.insert(items, 1, item) end
     end
   end
-  return items, cwd
+  return items, cwd, env
 end
 
 --- Opens a new pane beside the one the action ran in.
@@ -264,13 +265,28 @@ local function choose(items, title)
   return id and items[tonumber(id)] or nil
 end
 
+-- An empty list is normal in a new pane, so it gets a row that says so
+-- instead of failing the action.
+local function nothing(title)
+  rex.ui.pick{ title = title, items = { { id = "none", title = "Nothing to open here yet",
+    subtitle = "Smart Links lists files, links, issues, commits, containers and pods once the pane prints some.",
+    icon = "link" } } }
+end
+
 local function run_picker(ctx, mode)
-  local items, cwd = items_for(ctx, pane_text(ctx))
-  if #items == 0 then error("Smart Links: nothing to open in this pane", 0) end
+  local items, cwd, env = items_for(ctx, pane_text(ctx))
+  if config.context then
+    -- Always last: these are about the pane, not about what it printed.
+    for _, item in ipairs(resolve.context(env)) do
+      if not env.off[item.kind] then items[#items + 1] = item end
+    end
+  end
+  local title = mode == "copy" and "Copy from pane" or "Open from pane"
+  if #items == 0 then return nothing(title) end
   if mode == "copy" then
     for _, item in ipairs(items) do item.detail = "Copy" end
   end
-  local item = choose(items, mode == "copy" and "Copy from pane" or "Open from pane")
+  local item = choose(items, title)
   if not item then return end
   if mode == "copy" then copy(item.copy) else perform(ctx, item, cwd) end
 end
@@ -278,9 +294,8 @@ end
 local function run_clipboard(ctx)
   local pasted = exec({ "pbpaste" }, { timeout = 5 })
   local text = pasted and pasted.stdout or ""
-  if text:match("^%s*$") then error("Smart Links: the clipboard is empty", 0) end
   local items, cwd = items_for(ctx, text)
-  if #items == 0 then error("Smart Links: nothing on the clipboard to open", 0) end
+  if #items == 0 then return nothing("Open from clipboard") end
   local item = #items == 1 and items[1] or choose(items, "Open from clipboard")
   if item then perform(ctx, item, cwd) end
 end
@@ -323,7 +338,13 @@ function M.setup(opts)
 end
 
 -- Exposed for tests.
-M._items = function(ctx) return items_for(ctx, pane_text(ctx)) end
+M._items = function(ctx)
+  local items, _, env = items_for(ctx, pane_text(ctx))
+  for _, item in ipairs(config.context and resolve.context(env) or {}) do
+    if not env.off[item.kind] then items[#items + 1] = item end
+  end
+  return items
+end
 M._perform = perform
 M._editor_for = editor_for
 

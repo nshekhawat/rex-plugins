@@ -3,7 +3,7 @@
 
 local M = {}
 
-M.KINDS = { "url", "port", "file", "dir", "issue", "commit", "container", "pod", "custom" }
+M.KINDS = { "url", "port", "file", "dir", "issue", "commit", "container", "pod", "custom", "folder", "repo" }
 
 -- Commands run in a new pane. {placeholders} are filled in per item.
 M.COMMANDS = {
@@ -23,6 +23,7 @@ M.defaults = {
   ratio = 0.5,         -- share of the space the new pane takes, between 0 and 1
   newest_first = true, -- list the lowest line on screen first
   disable = {},        -- kinds to leave out
+  context = true,      -- also list the pane's own folder and repository, so the list is never empty
   commands = {},       -- replace the pane command for commit, container, or pod
   handlers = {},       -- replace what picking a kind does: { kind = function(item, ctx) }
   rules = {},          -- your own patterns
@@ -101,6 +102,7 @@ function M.build(opts)
   expect("ratio", cfg.ratio, "number")
   if cfg.ratio <= 0 or cfg.ratio >= 1 then fail("ratio must be between 0 and 1") end
   expect("newest_first", cfg.newest_first, "boolean")
+  expect("context", cfg.context, "boolean")
 
   local kinds = set_of(M.KINDS)
   expect("disable", cfg.disable, "table")

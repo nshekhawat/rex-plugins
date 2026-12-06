@@ -17,6 +17,11 @@ one and it opens in the right place.
 | Pod | a row of `kubectl get pods` | Follows its logs in a new pane |
 | Your own patterns | `PROJ-123` | Opens a URL you define, or runs your function |
 
+The list always ends with **This folder** (opens the pane's folder in your
+editor) and, inside a git repo with a remote, **This repository** (opens its
+page in the browser). So the picker has something to offer even in a new,
+empty pane.
+
 Only real things are listed. A path must exist, a hash must be a commit in the
 pane's repo or a container id, and `#123` needs a git remote to point at. So
 `12:30:45`, `and/or` and hex colours don't show up.
@@ -73,6 +78,7 @@ require("smart_links").setup{
   ratio        = 0.5,      -- share of the space a new pane takes, between 0 and 1
   newest_first = true,     -- list the lowest line on screen first
   disable      = {},       -- kinds to leave out
+  context      = true,     -- end the list with "This folder" and "This repository"
   commands     = {},       -- what runs for commits, containers, and pods
   handlers     = {},       -- replace what picking a kind does
   rules        = {},       -- your own patterns
@@ -80,7 +86,8 @@ require("smart_links").setup{
 ```
 
 The kinds are `url`, `port`, `file`, `dir`, `issue`, `commit`, `container`,
-`pod`, and `custom` (your own patterns).
+`pod`, `custom` (your own patterns), `folder` (This folder), and `repo`
+(This repository).
 
 ### Shortcuts
 
@@ -202,6 +209,8 @@ links.setup{
 | `container` | `id`, `name`, `image` |
 | `pod` | `pod`, `namespace`, `status` |
 | `custom` | `match`, `captures` |
+| `folder` | `path` |
+| `repo` | `url`, `host`, `repo` |
 
 Every item also has `item.data.text`, the text as printed. These helpers do
 what the built-in behavior does, with your settings applied:

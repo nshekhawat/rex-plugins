@@ -142,6 +142,27 @@ local function containers(env, hexes)
   return found
 end
 
+--- Items that are about the pane itself, not about anything it printed: its
+-- folder and its repository. They keep the picker useful in an empty pane.
+function M.context(env)
+  local items = {}
+  if env.remote or not env.kind_of(env.cwd) then return items end
+  local shown = env.cwd
+  if env.home ~= "" and shown:sub(1, #env.home) == env.home then shown = "~" .. shown:sub(#env.home + 1) end
+  items[#items + 1] = { kind = "folder", title = "This folder", subtitle = shown, icon = "folder",
+                        detail = "Open in " .. env.editor_name(nil), copy = env.cwd, data = { path = env.cwd, text = shown },
+                        action = { type = "file", path = env.cwd } }
+  local info = git(env)
+  if info and info.host and info.repo then
+    local url = "https://" .. info.host .. "/" .. info.repo
+    items[#items + 1] = { kind = "repo", title = "This repository", subtitle = info.repo .. " on " .. info.host,
+                          icon = "branch", detail = "Open in browser", copy = url,
+                          data = { url = url, host = info.host, repo = info.repo, text = info.repo },
+                          action = { type = "url", url = url } }
+  end
+  return items
+end
+
 --- Returns picker items for `candidates`, in the same order.
 function M.resolve(candidates, env)
   local hexes, docker_hexes = {}, {}

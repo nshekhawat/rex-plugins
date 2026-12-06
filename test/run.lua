@@ -131,7 +131,7 @@ local function fake_env(overrides)
                   ["/home/me/notes.md"] = "file" }
   local env = {
     cwd = "/repo/cmd", home = "/home/me", rules = {}, commands = config.COMMANDS,
-    editor_name = function(path) return path:match("%.md$") and "Zed" or "VS Code" end,
+    editor_name = function(path) return path and path:match("%.md$") and "Zed" or "VS Code" end,
     kind_of = function(p) return files[p] end,
     has = function() return true end,
     exec = function(argv, opts)
@@ -206,6 +206,16 @@ check("docker ps row resolves to container and port", summary(resolved(ps)), { "
 local rules = { { pattern = "(%u%u+)%-(%d+)", url = "https://jira.example/browse/%1-%2", title = "Open in Jira" } }
 item = resolved("PROJ-123", nil, rules)[1]
 check("custom rule url", { item.action.url, item.detail }, { "https://jira.example/browse/PROJ-123", "Open in Jira" })
+
+local here = resolve.context(fake_env({ kind_of = function(p) return p == "/repo/cmd" and "dir" or nil end }))
+check("context items", summary(here), { "folder This folder", "repo This repository" })
+check("context folder", { here[1].action.path, here[1].detail, here[1].subtitle }, { "/repo/cmd", "Open in VS Code", "/repo/cmd" })
+check("context repo", here[2].action.url, "https://github.com/acme/widgets")
+check("context without a repo", summary(resolve.context(fake_env({
+  kind_of = function() return "dir" end, exec = function() return { ok = false, stdout = "" } end }))), { "folder This folder" })
+check("context under home", resolve.context(fake_env({ cwd = "/home/me/work", kind_of = function() return "dir" end }))[1].subtitle, "~/work")
+check("no context on a remote host", #resolve.context(fake_env({ remote = true })), 0)
+check("context can be turned off", config.build{ context = false }.context, false)
 
 check("same thing listed once", #resolved("main.go:1: a\n./main.go:1: b\nmain.go:1: c"), 2)
 
