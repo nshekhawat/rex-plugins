@@ -262,5 +262,5 @@ check("fill", config.fill({ "a", "{x}", "pre-{y}" }, { x = "1", y = "2" }), { "a
 check("fill drops an empty flag pair", config.fill({ "logs", "-n", "{ns}", "{pod}" }, { pod = "p" }), { "logs", "p" })
 check("fill keeps --flag=value before a gap", config.fill({ "--tail=5", "{ns}", "{pod}" }, { pod = "p" }), { "--tail=5", "p" })
 
-print(string.format("%d passed, %d failed", passed, failed))
+print(string.format("smart_links: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

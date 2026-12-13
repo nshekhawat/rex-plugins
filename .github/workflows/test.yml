@@ -34,7 +34,12 @@ jobs:
           ./install.sh
           ./install.sh
           test "$(grep -c '>>> smart-links >>>' "$REX_CONFIG_DIR/init.lua")" = 1
+          test "$(grep -c '>>> explain >>>' "$REX_CONFIG_DIR/init.lua")" = 1
           test -L "$REX_CONFIG_DIR/smart_links"
+          test -L "$REX_CONFIG_DIR/explain"
+          ./install.sh uninstall explain
+          test ! -e "$REX_CONFIG_DIR/explain"
+          test "$(grep -c '>>> smart-links >>>' "$REX_CONFIG_DIR/init.lua")" = 1
           ./install.sh uninstall
           test ! -e "$REX_CONFIG_DIR/smart_links"
           test ! -s "$REX_CONFIG_DIR/init.lua"

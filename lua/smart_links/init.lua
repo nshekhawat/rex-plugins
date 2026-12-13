@@ -9,7 +9,7 @@
 --
 -- This file is the only one that talks to Rex. detect.lua finds candidates in
 -- text, resolve.lua turns them into picker items, and config.lua holds the
--- options. The README describes every option.
+-- options. docs/smart-links.md describes every option.
 
 local detect = require("smart_links.detect")
 local resolve = require("smart_links.resolve")
